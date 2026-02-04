@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simplex Paso a Paso - Pro</title>
+    <style>
+        :root {
+            --primary: #2563eb;
+            --entering: #dcfce7;
+            --leaving: #fee2e2;
+            --pivot: #fef08a;
+            --bg: #f1f5f9;
+            --card: #ffffff;
+        }
+
+        body { font-family: 'Inter', system-ui, sans-serif; background: var(--bg); color: #1e293b; line-height: 1.6; padding: 20px; }
+        .container { max-width: 1100px; margin: 0 auto; }
+        .card { background: var(--card); padding: 2rem; border-radius: 15px; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.1); margin-bottom: 2rem; }
+        
+        h1 { color: var(--primary); text-align: center; font-size: 2rem; }
+        .setup-box { display: flex; gap: 15px; justify-content: center; align-items: center; flex-wrap: wrap; margin-bottom: 30px; }
+        
+        input { padding: 8px; border: 2px solid #e2e8f0; border-radius: 8px; width: 70px; text-align: center; outline: none; transition: border 0.3s; }
+        input:focus { border-color: var(--primary); }
+        
+        button { background: var(--primary); color: white; border: none; padding: 12px 24px; border-radius: 8px; cursor: pointer; font-weight: bold; transition: transform 0.2s; }
+        button:hover { transform: translateY(-2px); opacity: 0.9; }
+
+        .explanation { background: #eff6ff; border-left: 4px solid var(--primary); padding: 15px; margin: 20px 0; border-radius: 0 8px 8px 0; font-size: 0.95rem; }
+        
+        table { width: 100%; border-collapse: collapse; margin: 15px 0; font-size: 0.9rem; }
+        th, td { border: 1px solid #e2e8f0; padding: 10px; text-align: center; }
+        th { background: #f8fafc; font-weight: 600; }
+
+        .ent-col { background-color: var(--entering); }
+        .sal-row { background-color: var(--leaving); }
+        .piv-cell { background-color: var(--pivot) !important; font-weight: bold; border: 2px solid #eab308; }
+        
+        .badge { padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: bold; }
+        .badge-ent { background: #22c55e; color: white; }
+        .badge-sal { background: #ef4444; color: white; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="card">
+        <h1>Calculadora Simplex Evolucionada</h1>
+        <div class="setup-box">
+            <span>Variables:</span>
+            <input type="number" id="vars" value="2" min="1">
+            <span>Restricciones:</span>
+            <input type="number" id="rests" value="2" min="1">
+            <button onclick="initApp()">Configurar Modelo</button>
+        </div>
+        <div id="input_grid"></div>
+        <div id="action_bar" style="text-align:center; display:none; margin-top:20px;">
+            <button onclick="solve()" style="background:#059669;">Calcular Paso a Paso</button>
+        </div>
+    </div>
+
+    <div id="output" style="display:none;">
+        <div class="card">
+            <h2>Proceso de Resolución</h2>
+            <div id="steps_container"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+let basis = [];
+let varNames = [];
+
+function initApp() {
+    const n = parseInt(document.getElementById('vars').value);
+    const m = parseInt(document.getElementById('rests').value);
+    const grid = document.getElementById('input_grid');
+    
+    varNames = [];
+    for(let i=1; i<=n; i++) varNames.push(`X${i}`);
+    for(let i=1; i<=m; i++) varNames.push(`S${i}`);
+
+    let html = `<h3>1. Función Objetivo (Z)</h3><div style="text-align:center">MAX Z = `;
+    for(let i=1; i<=n; i++) {
+        html += `<input type="number" id="z_x${i}" value="0"> ${varNames[i-1]} ${i<n?'+':''} `;
+    }
+    
+    html += `</div><h3>2. Restricciones</h3>`;
+    for(let j=1; j<=m; j++) {
+        html += `<div style="margin-bottom:10px; text-align:center">R${j}: `;
+        for(let i=1; i<=n; i++) {
+            html += `<input type="number" id="r${j}_x${i}" value="0"> ${varNames[i-1]} ${i<n?'+':''} `;
+        }
+        html += ` ≤ <input type="number" id="r${j}_rhs" value="0"></div>`;
+    }
+    
+    grid.innerHTML = html;
+    document.getElementById('action_bar').style.display = 'block';
+    document.getElementById('output').style.display = 'none';
+}
+
+function solve() {
+    const n = parseInt(document.getElementById('vars').value);
+    const m = parseInt(document.getElementById('rests').value);
+    const container = document.getElementById('steps_container');
+    container.innerHTML = "";
+    document.getElementById('output').style.display = 'block';
+
+    let tableau = Array.from({ length: m + 1 }, () => Array(n + m + 1).fill(0));
+    basis = [];
+    for(let i=1; i<=m; i++) basis.push(`S${i}`);
+
+    for(let i=0; i<n; i++) {
+        tableau[0][i] = parseFloat(document.getElementById(`z_x${i+1}`).value || 0) * -1;
+    }
+
+    for(let j=1; j<=m; j++) {
+        for(let i=0; i<n; i++) {
+            tableau[j][i] = parseFloat(document.getElementById(`r${j}_x${i+1}`).value || 0);
+        }
+        tableau[j][n + j - 1] = 1;
+        tableau[j][n + m] = parseFloat(document.getElementById(`r${j}_rhs`).value || 0);
+    }
+
+    let iter = 0;
+    while(iter < 10) {
+        let pivotCol = -1;
+        let minVal = 0;
+        for(let i=0; i < n+m; i++) {
+            if(tableau[0][i] < minVal) { minVal = tableau[0][i]; pivotCol = i; }
+        }
+
+        if(pivotCol === -1) {
+            addTable(container, tableau, "Tabla Final - ¡Óptimo alcanzado!", -1, -1);
+            break;
+        }
+
+        let pivotRow = -1;
+        let minRatio = Infinity;
+        for(let j=1; j<=m; j++) {
+            if(tableau[j][pivotCol] > 0) {
+                let ratio = tableau[j][n+m] / tableau[j][pivotCol];
+                if(ratio < minRatio) { minRatio = ratio; pivotRow = j; }
+            }
+        }
+
+        if(pivotRow === -1) {
+            container.innerHTML += "<p>Error: Problema no acotado.</p>";
+            return;
+        }
+
+        addTable(container, tableau, `Iteración ${iter + 1}: Identificando variable entrante y saliente`, pivotRow, pivotCol, true);
+
+        let pValue = tableau[pivotRow][pivotCol];
+        for(let i=0; i<=n+m; i++) tableau[pivotRow][i] /= pValue;
+        
+        const variableEntrante = varNames[pivotCol];
+        const variableSaliente = basis[pivotRow-1];
+        basis[pivotRow-1] = variableEntrante;
+
+        addTable(container, tableau, `Paso intermedio: Normalizando fila de ${variableEntrante} (dividiendo entre ${formatNum(pValue)})`, pivotRow, -1);
+
+        // 🔥 NUEVO PASO 4 EXPLICADO
+        for(let j=0; j<=m; j++) {
+            if(j !== pivotRow) {
+                let factor = tableau[j][pivotCol];
+
+                if (Math.abs(factor) > 0.000001) {
+
+                    const nombreFila = (j === 0) ? "Z" : basis[j-1];
+                    const nombrePivot = variableEntrante;
+
+                    container.innerHTML += `
+                    <div class="explanation">
+                        <strong>Paso 4: Haciendo cero la columna pivote en la fila ${nombreFila}</strong><br>
+                        El valor actual en la columna de <span class="badge badge-ent">${nombrePivot}</span> es <strong>${formatNum(factor)}</strong>.<br>
+                        Para convertirlo en 0 hacemos:<br>
+                        <strong>${nombreFila} = ${nombreFila} − (${formatNum(factor)} × Fila ${nombrePivot})</strong>
+                    </div>
+                    `;
+
+                    for(let i=0; i<=n+m; i++) {
+                        tableau[j][i] -= factor * tableau[pivotRow][i];
+                    }
+
+                    addTable(
+                        container,
+                        tableau,
+                        `Resultado tras actualizar la fila ${nombreFila}`,
+                        pivotRow,
+                        pivotCol
+                    );
+                }
+            }
+        }
+
+        iter++;
+    }
+
+    displayFinalResult(container, tableau, n);
+}
+
+function addTable(container, matrix, title, pRow, pCol, showAnalysis = false) {
+    let html = `<div class="explanation"><strong>${title}</strong>`;
+    
+    if(showAnalysis && pCol !== -1) {
+        html += `<br>La variable que entra es <span class="badge badge-ent">${varNames[pCol]}</span> (más negativo en Z).<br>`;
+        html += `La variable que sale es <span class="badge badge-sal">${basis[pRow-1]}</span> (menor cociente).`;
+    }
+    html += `</div>`;
+
+    html += `<table><thead><tr><th>Base</th>`;
+    varNames.forEach(v => html += `<th>${v}</th>`);
+    html += `<th>RHS</th></tr></thead><tbody>`;
+
+    matrix.forEach((row, i) => {
+        let isSal = (i === pRow);
+        html += `<tr class="${isSal ? 'sal-row' : ''}">`;
+        html += `<td style="font-weight:bold">${i === 0 ? 'Z' : basis[i-1]}</td>`;
+        
+        row.forEach((cell, j) => {
+            let isEnt = (j === pCol);
+            let classes = [];
+            if(isEnt) classes.push('ent-col');
+            if(isEnt && isSal) classes.push('piv-cell');
+            
+            html += `<td class="${classes.join(' ')}">${formatNum(cell)}</td>`;
+        });
+        html += `</tr>`;
+    });
+
+    html += `</tbody></table>`;
+    container.innerHTML += html;
+}
+
+function formatNum(num) {
+    if (Math.abs(num) < 0.000001) return 0;
+    return Number.isInteger(num) ? num : parseFloat(num.toFixed(2));
+}
+
+function displayFinalResult(container, tableau, n) {
+    let zVal = formatNum(tableau[0][varNames.length]);
+    let html = `<div class="card" style="border: 2px solid #059669;"><h3>🎯 Solución Óptima</h3><p>La ganancia máxima es <strong>Z = ${zVal}</strong></p><ul>`;
+    
+    for(let i=0; i<n; i++) {
+        let val = 0;
+        let bIdx = basis.indexOf(`X${i+1}`);
+        if(bIdx !== -1) val = tableau[bIdx+1][varNames.length];
+        html += `<li>Variable <strong>X${i+1}</strong> = ${formatNum(val)}</li>`;
+    }
+    
+    for(let i=0; i< (varNames.length - n); i++) {
+        let val = 0;
+        let bIdx = basis.indexOf(`S${i+1}`);
+        if(bIdx !== -1) val = tableau[bIdx+1][varNames.length];
+        if(val > 0) html += `<li>Recurso sobrante (S${i+1}) = ${formatNum(val)}</li>`;
+    }
+
+    html += `</ul></div>`;
+    container.innerHTML += html;
+}
+</script>
+
+</body>
+</html>
